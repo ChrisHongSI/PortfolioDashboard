@@ -8,7 +8,7 @@ import re
 import colorsys
 from datetime import datetime
 import yfinance as yf
-import pytz  # [수정 1] 시간대 라이브러리 추가
+import pytz
 
 # 1. 페이지 설정
 st.set_page_config(page_title="Portfolio Dashboard", layout="wide")
@@ -151,8 +151,9 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# 3. 데이터 로직
-@st.cache_data(ttl=300)
+# 3. 데이터 로직 (수동 새로고침 적용)
+# [수정] ttl 제거 -> 사용자가 버튼 누를 때만 갱신하거나 앱 재시작시에만 로드
+@st.cache_data
 def load_data():
     try:
         url = "https://docs.google.com/spreadsheets/d/1jYfCZTj3c8muLpoa0uP7fT0BKx6UJTNDEM4zrej29Dc/export?format=csv&gid=367651295"
@@ -161,7 +162,7 @@ def load_data():
         return data
     except: return pd.DataFrame()
 
-@st.cache_data(ttl=300)
+@st.cache_data
 def get_principle_date():
     try:
         df = pd.read_csv("투자현황 - Principal.csv", header=None)
@@ -170,29 +171,47 @@ def get_principle_date():
         return "2026.01.07"
     except: return "2026.01.07"
 
+# [수정] API 호출 함수들도 캐싱 적용 (과도한 호출 방지)
+@st.cache_data(ttl=3600) # 1시간마다 자동 갱신 (또는 수동 버튼으로 초기화)
 def get_exchange_rate():
     try:
         df = yf.download("KRW=X", period="1d", progress=False)
         return float(df['Close'].iloc[-1])
     except: return 1468.0
 
+@st.cache_data(ttl=3600)
 def get_kaia_price():
     try:
         res = requests.get("https://api.bithumb.com/public/ticker/KAIA_KRW", timeout=3).json()
         return float(res['data']['closing_price']) if res['status'] == '0000' else None
     except: return None
 
-def get_analysis(ticker, ex_rate):
-    if pd.isna(ticker) or str(ticker).strip() in ["-", "None", ""]: return None, "-", False
+@st.cache_data(ttl=3600)
+def get_analysis_data(ticker):
+    # yfinance 데이터를 가져오는 부분만 분리하여 캐싱
+    if pd.isna(ticker) or str(ticker).strip() in ["-", "None", ""]: return None, None
     try:
         t_str = str(ticker).strip().upper()
-        if "KAIA" in t_str:
-            p = get_kaia_price()
-            return (p, "-", False) if p else (None, "Error", False)
-        is_usd = not t_str.isdigit() and not t_str.endswith((".KS", ".KQ")) and "-KRW" not in t_str
+        if "KAIA" in t_str: return None, None # KAIA는 별도 처리
         t = f"{t_str.zfill(6)}.KS" if t_str.isdigit() else t_str
         df = yf.Ticker(t).history(period="4mo")
-        if df.empty: return None, "N/A", False
+        return df, (not t_str.isdigit() and not t_str.endswith((".KS", ".KQ")) and "-KRW" not in t_str)
+    except: return None, None
+
+def get_analysis(ticker, ex_rate):
+    # 캐싱된 데이터를 가공하는 로직
+    if pd.isna(ticker) or str(ticker).strip() in ["-", "None", ""]: return None, "-", False
+    
+    t_str = str(ticker).strip().upper()
+    if "KAIA" in t_str:
+        p = get_kaia_price()
+        return (p, "-", False) if p else (None, "Error", False)
+    
+    df, is_usd = get_analysis_data(ticker) # 캐시된 함수 호출
+    
+    if df is None or df.empty: return None, "N/A", False
+    
+    try:
         cp = float(df['Close'].iloc[-1]) * (ex_rate if is_usd else 1)
         pv = df['Close'] * df['Volume']
         v21 = pv.rolling(21).sum() / df['Volume'].rolling(21).sum()
@@ -221,16 +240,22 @@ def adjust_color_darker(hex_color, index, total):
     return f'#{r:02x}{g:02x}{b:02x}'
 
 # --- UI 렌더링 ---
-ex_rate = get_exchange_rate()
 
-# [수정] 한국 시간(KST) 구하기
+# [수정] 사이드바에 수동 새로고침 버튼 추가
+with st.sidebar:
+    st.markdown("### ⚙️ 설정")
+    if st.button("🔄 데이터 새로고침 (Refresh)"):
+        st.cache_data.clear() # 캐시 초기화
+        st.rerun() # 앱 다시 실행
+
+ex_rate = get_exchange_rate()
 kst = pytz.timezone('Asia/Seoul')
 now_kst = datetime.now(kst)
 
 st.markdown(f"""
 <div class='global-header'>
     <div class='main-title'>🚀 Portfolio Dashboard</div>
-    <div class='top-info'>최종 업데이트: {now_kst.strftime('%Y-%m-%d %H:%M:%S')} | 기준환율: {ex_rate:,.0f}원/$</div>
+    <div class='top-info'>최종 업데이트: {now_kst.strftime('%Y-%m-%d %H:%M:%S')(KST 기준)} | 기준환율: {ex_rate:,.0f}원/$</div>
 </div>
 """, unsafe_allow_html=True)
 
