@@ -8,6 +8,7 @@ import re
 import colorsys
 from datetime import datetime
 import yfinance as yf
+import pytz  # [수정 1] 시간대 라이브러리 추가
 
 # 1. 페이지 설정
 st.set_page_config(page_title="Portfolio Dashboard", layout="wide")
@@ -221,10 +222,15 @@ def adjust_color_darker(hex_color, index, total):
 
 # --- UI 렌더링 ---
 ex_rate = get_exchange_rate()
+
+# [수정] 한국 시간(KST) 구하기
+kst = pytz.timezone('Asia/Seoul')
+now_kst = datetime.now(kst)
+
 st.markdown(f"""
 <div class='global-header'>
     <div class='main-title'>🚀 Portfolio Dashboard</div>
-    <div class='top-info'>최종 업데이트: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} | 기준환율: {ex_rate:,.0f}원/$</div>
+    <div class='top-info'>최종 업데이트: {now_kst.strftime('%Y-%m-%d %H:%M:%S')} | 기준환율: {ex_rate:,.0f}원/$</div>
 </div>
 """, unsafe_allow_html=True)
 
@@ -234,16 +240,21 @@ if not df_raw.empty:
     for _, row in df_raw.iterrows():
         cp, stat, is_u = get_analysis(row.get('Ticker'), ex_rate)
         if cp is None: cp = row.get('Manual Price', 0)
+        
         qty = 0 if pd.isna(row.get('Quantity')) else float(row.get('Quantity'))
         c_qty = 1 if qty == 0 else qty
         val = float(cp) * (qty if qty != 0 else 1)
+        
         if row.get('Category') == '현금성자산':
             prin = val
         else:
             prin = float(row.get('AvgPrice', 0)) * (qty if qty != 0 else 1)
+            
         pnl = val - prin
         pnl_pct = (pnl / prin * 100) if prin > 0 else 0
+        
         is_coin = row.get('Category') in ['코인', '가상화폐', 'Crypto']
+        
         processed.append({
             "Cat": row.get('Category'), "Sub": row.get('Sub-Category'), "Name": row.get('Name'), 
             "Ticker": row.get('Ticker'),
@@ -271,6 +282,7 @@ if not df_raw.empty:
                 pct = (v/total_asset*100) if total_asset else 0
                 bg = "rgba(255,255,255,0.03)"
                 html += f"<tr style='background-color:{bg}'><td class='alloc-label'>{cat} 자산</td><td class='alloc-val'>{v/1e6:,.0f} <span class='alloc-sub'>({pct:.1f}%)</span></td></tr>"
+            
             t_pnl = df['P&L'].sum(skipna=True)
             p_cls = "plus" if t_pnl >= 0 else "minus"
             p_sign = "+" if t_pnl >= 0 else ""
@@ -280,6 +292,7 @@ if not df_raw.empty:
     
     with c2:
         with st.container(border=True):
+            # [차트 로직]
             CAT_COLORS = {'부동산': '#00A876', '주식': '#E68A00', '현금성자산': '#D93025', '코인': '#4A47A3'}
             ORDER = ['부동산', '주식', '현금성자산', '코인']
             
@@ -381,6 +394,7 @@ if not df_raw.empty:
     
     with st.container(border=True):
         html = "<table class='dark-table'><thead><tr><th>분류</th><th>중분류</th><th>종목명</th><th>수량</th><th>현재가</th><th>원금</th><th>평가금액</th><th>평가손익</th><th>비중</th><th>상태</th></tr></thead><tbody>"
+        
         for cat in df['Cat'].unique():
             c_df = df[df['Cat'] == cat]
             for sub in c_df['Sub'].unique():
@@ -467,8 +481,8 @@ if not df_raw.empty:
         st.markdown("""
         <div class="info-box">
         <strong>📌 매매 원칙 가이드</strong><br>
-        • <b>매수 (BUY)</b>: 21-VWMA(거래량가중평균 이동평균)가 50-VWMA(거래량가중평균 이동평균) 상향 돌파 (<span style='color:#4DABF7'>✅ 골든크로스</span>) + 3일 유지 시 분할 매수<br>
-        • <b>매도 (SELL)</b>: 21-VWMA(거래량가중평균 이동평균)가 50-VWMA(거래량가중평균 이동평균) 하향 돌파 (<span style='color:#FF6B6B'>❌ 데드크로스</span>) + 3일 유지 시 매도 검토<br>
+        • <b>매수 (BUY)</b>: 21-VWMA(거래량가중평균 이동평균선)가 50-VWMA(거래량가중평균 이동평균선) 상향 돌파 (<span style='color:#4DABF7'>✅ 골든크로스</span>) + 3일 유지 시 분할 매수<br>
+        • <b>매도 (SELL)</b>: 21-VWMA(거래량가중평균 이동평균선)가 50-VWMA(거래량가중평균 이동평균선) 하향 돌파 (<span style='color:#FF6B6B'>❌ 데드크로스</span>) + 3일 유지 시 매도 검토<br>
         • <b><span style='color:#FFD43B'>⚠️ 추세전환</span></b>: 최근 3일 내 신호 교차 발생으로 방향성 탐색 중
         </div>
         """, unsafe_allow_html=True)
